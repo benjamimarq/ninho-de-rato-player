@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Ninho de Rato Player</title>
+<meta name="description" content="Roda de escuta da Ninho de Rato Records: dê nota de 0 a 10 aos discos com a turma, veja quem está ouvindo o quê e quantas vezes.">
+<link rel="icon" href="logo.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Cuprum:wght@500;700&family=UnifrakturMaguntia&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="papel">
+<header class="topo">
+  <div class="banner">
+    <img src="logo.png" alt="Ninho de Rato Records" class="logo">
+    <div><h1 class="marca">Ninho de Rato</h1><div class="sub">Player · roda de escuta · notas de 0 a 10</div></div>
+  </div>
+  <nav class="nav">
+    <a href="#palco">Roda</a><a href="#ouvindo">Ouvindo</a><a href="#contador">Contador</a><a href="#conversa">Conversa</a><a href="#gestao">Gestão transparente</a><a href="#hist">Ranking</a>
+    <span class="sp"></span>
+    <button id="bLfm" type="button">Pegar do meu Last.fm</button>
+    <button id="bNovo" type="button" class="inv">Novo álbum</button>
+    <button id="bEu" type="button" hidden></button>
+  </nav>
+  <div class="aviso" id="aviso"></div>
+  <div id="modo"></div>
+  <div class="segs" id="segs" aria-hidden="true"></div>
+</header>
+
+<section id="palco">
+  <div class="palco" id="palcoIn">
+    <div class="capa-box"><div class="vinil"><div class="disco"><div class="selo"></div></div><div class="brilho"></div><div class="braco"><i></i></div></div><div class="capa" style="background:#111"></div></div>
+    <div class="info"><p class="mute">Carregando a roda…</p></div>
+  </div>
+</section>
+
+<section id="votar" hidden>
+  <div class="grid2">
+    <div class="painel">
+      <h2>Sua nota</h2>
+      <p class="mute" id="dica">Arraste ou toque num número. A nota salva sozinha.</p>
+      <div class="nota-grande"><span id="minha">–</span><small>/ 10</small></div>
+      <div class="veredito" id="ver"></div>
+      <input type="range" id="slider" min="0" max="10" step="0.5" value="5" aria-label="Sua nota de 0 a 10">
+      <div class="escala"><span>0</span><span>5</span><span>10</span></div>
+      <div class="rapidos" id="rapidos"></div>
+      <div class="salvo" id="salvo"></div>
+    </div>
+    <div class="painel">
+      <h2>A roda</h2>
+      <p class="mute" id="qtd"></p>
+      <div id="resultado"></div>
+      <div class="acoes"><button id="bFechar" type="button">Encerrar e guardar no histórico</button></div>
+    </div>
+  </div>
+</section>
+
+<section id="ouvindo" class="bloco">
+  <div class="htop"><h2>Quem está ouvindo</h2><span class="mute">direto do Last.fm de cada um</span></div>
+  <div class="ouv" id="ouvLista"></div>
+  <p class="mute" id="ouvVazio" hidden></p>
+</section>
+
+<section id="contador" class="bloco">
+  <div class="htop"><h2>Contador de reproduções</h2>
+    <div class="seg" role="group" aria-label="De quem"><button type="button" class="on" data-c="eu">Você</button><button type="button" data-c="turma">A turma</button></div>
+  </div>
+  <div class="periodo seg" role="group" aria-label="Período" style="width:max-content;max-width:100%"><button type="button" data-p="7day" class="on">7 dias</button><button type="button" data-p="1month">30 dias</button><button type="button" data-p="12month">1 ano</button><button type="button" data-p="overall">Sempre</button></div>
+  <div class="grid2" style="margin-top:14px">
+    <div><div class="tot" id="tot"></div><ol class="top" id="topLista"></ol><p class="mute" id="topVazio" hidden></p></div>
+    <div class="painel"><h2>Quem mais ouviu</h2><ol class="ouvintes" id="ouvintes"></ol></div>
+  </div>
+  <p class="mute pe">Os números vêm do Last.fm, que registra tudo o que cada um ouve no Spotify, com ou sem o site aberto.</p>
+</section>
+
+<section id="conversa" class="bloco">
+  <div class="htop"><h2>Conversa</h2><span class="mute">a mensagem leva junto o que você está ouvindo</span></div>
+  <div class="chat" id="chat"><p class="mute">Carregando…</p></div>
+  <form class="falar" id="fChat"><input id="msg" maxlength="400" autocomplete="off" placeholder="Fala aí sobre o disco…" aria-label="Mensagem"><button type="submit">Enviar</button></form>
+</section>
+
+<section id="gestao" class="bloco">
+  <div class="htop"><h2>Gestão transparente</h2><span class="mute">as 8 bandas mais ouvidas por cada um nos últimos 7 dias</span></div>
+  <div id="gestaoLista"><p class="mute">Carregando…</p></div>
+</section>
+
+<section id="hist">
+  <div class="htop">
+    <h2>Histórico da roda</h2>
+    <div class="seg" role="group" aria-label="Ordenar"><button type="button" class="on" data-o="nota">Maiores notas</button><button type="button" data-o="data">Mais recentes</button></div>
+  </div>
+  <ol class="rank" id="rank"></ol>
+  <p id="histVazio" hidden>Os álbuns encerrados aparecem aqui, em ranking.</p>
+</section>
+</div>
+
+<dialog id="dlg">
+  <form id="form" method="dialog">
+    <h3>O que vai rodar?</h3>
+    <p class="msg" id="fmsg"></p>
+    <label>Álbum<input id="fAlbum" required autocomplete="off" placeholder="Ex.: Clube da Esquina"></label>
+    <label>Artista<input id="fArtista" required autocomplete="off" placeholder="Ex.: Milton Nascimento & Lô Borges"></label>
+    <div class="row2">
+      <label>Onde vocês estão ouvindo<select id="fFonte"><option value="spotify">Spotify</option><option value="youtube">YouTube Music</option><option value="outro">Vinil, CD, outro</option></select></label>
+      <label>Ano<input id="fAno" inputmode="numeric" maxlength="4" autocomplete="off"></label>
+    </div>
+    <label>Link do álbum (opcional)<input id="fLink" type="url" autocomplete="off" placeholder="https://open.spotify.com/album/…"></label>
+    <div class="dacoes"><button type="button" class="bt" id="fCancel">Cancelar</button><button type="submit" class="bt pri">Começar a roda</button></div>
+  </form>
+</dialog>
+
+<dialog id="dlgEntrar">
+  <form id="formEntrar" method="dialog">
+    <h3>Entrar na roda</h3>
+    <p class="msg" id="emsg"></p>
+    <label>Como a turma te chama<input id="eNome" required maxlength="30" autocomplete="nickname" placeholder="Ex.: Gui"></label>
+    <label>Seu usuário do Last.fm<input id="eLfm" required maxlength="40" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Ex.: guilherme_ndr"></label>
+    <p class="dica">Não tem Last.fm? <a href="https://www.last.fm/join" target="_blank" rel="noopener">Crie uma conta grátis</a> e depois, em <a href="https://www.last.fm/settings/applications" target="_blank" rel="noopener">Configurações › Aplicativos</a>, clique em <b>Conectar</b> no Spotify. Pronto: tudo o que você ouvir no Spotify aparece aqui.</p>
+    <div class="dacoes"><button type="button" class="bt" id="eCancel">Depois</button><button type="submit" class="bt pri">Entrar</button></div>
+  </form>
+</dialog>
+
+<script src="config.js"></script>
+<script type="module" src="app.js"></script>
+</body>
+</html>

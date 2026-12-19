@@ -1,0 +1,49 @@
+rules_version = '2';
+// Regras do Ninho de Rato Player.
+// Cada pessoa entra com login anônimo do Firebase e só consegue mexer no que é dela.
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function logado() { return request.auth != null; }
+    function dono(uid) { return logado() && request.auth.uid == uid; }
+
+    // Perfil: nome e usuário do Last.fm. Cada um edita só o seu.
+    match /perfis/{uid} {
+      allow read: if logado();
+      allow write: if dono(uid)
+        && request.resource.data.nome is string && request.resource.data.nome.size() <= 30
+        && request.resource.data.lastfm is string && request.resource.data.lastfm.size() <= 40;
+    }
+
+    // Álbuns da roda. Qualquer um pode pôr um álbum; depois, só dá para encerrar.
+    match /rodas/{id} {
+      allow read: if logado();
+      allow create: if logado() && request.resource.data.por == request.auth.uid
+        && request.resource.data.status == 'aberta';
+      allow update: if logado()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'fechadaEm'])
+        && request.resource.data.status == 'fechada';
+      allow delete: if false;
+    }
+
+    // Notas: o id é "<roda>_<uid>", e cada um só grava a própria nota.
+    match /notas/{id} {
+      allow read: if logado();
+      allow create, update: if logado()
+        && request.resource.data.uid == request.auth.uid
+        && id == request.resource.data.roda + '_' + request.auth.uid
+        && request.resource.data.nota is number
+        && request.resource.data.nota >= 0 && request.resource.data.nota <= 10;
+      allow delete: if false;
+    }
+
+    // Conversa: cada um escreve e apaga só as próprias mensagens.
+    match /mensagens/{id} {
+      allow read: if logado();
+      allow create: if logado() && request.resource.data.uid == request.auth.uid
+        && request.resource.data.texto is string
+        && request.resource.data.texto.size() > 0 && request.resource.data.texto.size() <= 400;
+      allow update: if false;
+      allow delete: if logado() && resource.data.uid == request.auth.uid;
+    }
+  }
+}
