@@ -1,8 +1,8 @@
 // Ninho de Rato Player — site independente
-// Dados compartilhados: Firebase (Firestore + login anônimo). Escuta: Last.fm.
+// Dados compartilhados: Firebase (Firestore + login anônimo). Escuta: ListenBrainz.
 const CFG = window.NINHO_CONFIG || {};
 const vazio = v => !v || /^COLE_AQUI/.test(v);
-const DEMO = vazio(CFG.lastfmKey) || !CFG.firebase || vazio(CFG.firebase.apiKey) || !CFG.firebase.projectId;
+const DEMO = !CFG.firebase || vazio(CFG.firebase.apiKey) || !CFG.firebase.projectId;
 const FB = 'https://www.gstatic.com/firebasejs/10.12.2/';
 
 const $ = s => document.querySelector(s);
@@ -29,28 +29,59 @@ function capaHTML(a, extra = '', id = '') {
   return `<div class="capa${extra}${img ? ' foto' : ''}"${id ? ` id="${id}"` : ''} style="${img ? 'background:#111' : capaStyle(a)}">${img ? `<img src="${esc(img)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : ''}<b>${esc(extra ? (a.album || '?').slice(0, 18) : a.album)}</b>${extra ? '' : `<span>${esc(a.artista)}</span>`}</div>`;
 }
 
-/* ================= LAST.FM ================= */
-const SEM_CAPA = /2a96cbd8b46e442fc41c2b86b821562f/;
-const imgLfm = arr => { const l = [].concat(arr || []); const u = (l.find(i => i.size === 'extralarge') || l.find(i => i.size === 'large') || l[l.length - 1] || {})['#text'] || ''; return SEM_CAPA.test(u) ? '' : httpsOk(u.replace(/^http:/, 'https:')) };
-async function lf(method, params) {
-  if (DEMO) return demoLfm(method, params);
-  const q = new URLSearchParams({ method, api_key: CFG.lastfmKey, format: 'json', ...params });
-  const r = await fetch('https://ws.audioscrobbler.com/2.0/?' + q);
-  const j = await r.json();
-  if (j.error) throw Object.assign(new Error(j.message || 'Last.fm'), { code: j.error });
-  return j;
+/* ================= LISTENBRAINZ ================= */
+// Leitura pública, sem chave. Capas: Cover Art Archive.
+const LB = 'https://api.listenbrainz.org/1/';
+const capaCAA = m => m?.caa_release_mbid && m?.caa_id ? `https://coverartarchive.org/release/${m.caa_release_mbid}/${m.caa_id}-250.jpg` : '';
+async function lb(caminho) {
+  if (DEMO) return demoLb(caminho);
+  const r = await fetch(LB + caminho);
+  if (r.status === 204) return null;
+  if (r.status === 404) throw Object.assign(new Error('não encontrado'), { code: 404 });
+  if (!r.ok) throw Object.assign(new Error('ListenBrainz ' + r.status), { code: r.status });
+  return r.json();
+}
+const u = s => encodeURIComponent(s);
+function lerEscuta(l) {
+  const t = l?.track_metadata || {}, m = t.mbid_mapping || {};
+  return { faixa: t.track_name || '', artista: t.artist_name || '', album: t.release_name || '', capa: capaCAA(m), quando: l?.listened_at ? l.listened_at * 1000 : Date.now(), id: m.recording_mbid || normal(t.track_name) + '|' + normal(t.artist_name) };
 }
 async function tocandoAgora(user) {
-  const j = await lf('user.getrecenttracks', { user, limit: 1 });
-  const t = [].concat(j.recenttracks?.track || [])[0];
-  if (!t) return null;
-  return {
-    faixa: t.name || '', artista: t.artist?.['#text'] || t.artist?.name || '', album: t.album?.['#text'] || '',
-    capa: imgLfm(t.image), agora: t['@attr']?.nowplaying === 'true', quando: t.date?.uts ? t.date.uts * 1000 : Date.now(), url: httpsOk(t.url)
-  };
+  const pn = await lb(`user/${u(user)}/playing-now`).catch(() => null);
+  const p = pn?.payload?.listens?.[0];
+  if (p) return { ...lerEscuta(p), agora: true };
+  const r = await lb(`user/${u(user)}/listens?count=1`);
+  const l = r?.payload?.listens?.[0];
+  if (!l) return null;
+  const t = lerEscuta(l);
+  return { ...t, agora: Date.now() - t.quando < 8 * 60000 };
+}
+// Escutas dos últimos N dias (até 3.000), guardadas por 5 minutos.
+const cacheEsc = {};
+async function escutas(user, dias) {
+  const k = user + '|' + dias, c = cacheEsc[k];
+  if (c && Date.now() - c.t < 5 * 60000) return c.l;
+  const min = Math.floor((Date.now() - dias * 864e5) / 1000);
+  let max = Math.floor(Date.now() / 1000) + 60, todas = [];
+  for (let pag = 0; pag < 3; pag++) {
+    const r = await lb(`user/${u(user)}/listens?count=1000&max_ts=${max}`);
+    const l = r?.payload?.listens || [];
+    const dentro = l.filter(x => x.listened_at >= min);
+    todas = todas.concat(dentro);
+    if (l.length < 1000 || dentro.length < l.length) break;
+    max = l[l.length - 1].listened_at;
+  }
+  const lista = todas.map(lerEscuta);
+  cacheEsc[k] = { t: Date.now(), l: lista };
+  return lista;
 }
 async function capaDoAlbum(artista, album) {
-  try { const j = await lf('album.getinfo', { artist: artista, album, autocorrect: 1 }); return imgLfm(j.album?.image) } catch { return '' }
+  for (const k in cacheEsc) for (const e of cacheEsc[k].l) if (e.capa && normal(e.album) === normal(album)) return e.capa;
+  try {
+    const r = await fetch('https://musicbrainz.org/ws/2/release-group/?fmt=json&limit=1&query=' + encodeURIComponent(`releasegroup:"${album}" AND artist:"${artista}"`));
+    const id = r.ok ? (await r.json())['release-groups']?.[0]?.id : null;
+    return id ? `https://coverartarchive.org/release-group/${id}/front-250` : '';
+  } catch { return '' }
 }
 
 /* ================= DADOS COMPARTILHADOS ================= */
@@ -93,18 +124,18 @@ $('#formEntrar').addEventListener('submit', async e => {
   e.preventDefault();
   const n = $('#eNome').value.trim(), u = $('#eLfm').value.trim().replace(/^@/, '');
   if (!n || !u) return;
-  $('#emsg').textContent = 'Conferindo seu Last.fm…';
+  $('#emsg').textContent = 'Conferindo seu ListenBrainz…';
   try {
-    const j = await lf('user.getinfo', { user: u });
-    const real = j.user?.name || u;
+    await lb(`user/${encodeURIComponent(u)}/listen-count`);
+    const real = u;
     await store.set('perfis/' + me, { nome: n.slice(0, 30), lastfm: real, em: Date.now() });
     $('#dlgEntrar').close(); aviso('');
   } catch (err) {
-    $('#emsg').textContent = err.code == 6 ? 'Não achei esse usuário no Last.fm. Confira o nome.' : 'Não consegui falar com o Last.fm agora. Tente de novo.';
+    $('#emsg').textContent = err.code == 404 ? 'Não achei esse usuário no ListenBrainz. Confira o nome (é o da conta MusicBrainz).' : 'Não consegui falar com o ListenBrainz agora. Tente de novo.';
   }
 });
 $('#eCancel').addEventListener('click', () => $('#dlgEntrar').close());
-function exigirEntrada() { if (meuPerfil()?.lastfm) return true; abrirEntrar('Entre com seu nome e seu Last.fm para participar.'); return false }
+function exigirEntrada() { if (meuPerfil()?.lastfm) return true; abrirEntrar('Entre com seu nome e seu ListenBrainz para participar.'); return false }
 
 /* ================= RODA ================= */
 let ordem = 'nota', minhaNota = null, salvando = 0, palcoKey = null, tocando = false, faixaTxt = '';
@@ -125,7 +156,7 @@ function renderPalco() {
   if (!a) {
     box.innerHTML = `<div class="capa-box">${vinilHTML()}<div class="capa" style="background:radial-gradient(#444 28%,transparent 31%) 0 0/9px 9px,#111;color:#fff"><b>Lado A</b><span>esperando o próximo disco</span></div></div>
     <div class="info vazio"><h1>Nada girando na roda agora</h1><p>Coloque o álbum que vocês vão ouvir. Cada um dá a sua nota de 0 a 10 e a média aparece aqui, ao vivo.</p>
-    <div class="acoes"><button type="button" data-novo>Colocar um álbum</button><button type="button" data-lfm style="background:#fff;color:#111">Pegar do meu Last.fm</button></div></div>`;
+    <div class="acoes"><button type="button" data-novo>Colocar um álbum</button><button type="button" data-lfm style="background:#fff;color:#111">Pegar do meu Spotify</button></div></div>`;
     $('#votar').hidden = true; return;
   }
   const link = httpsOk(a.link) ? `<a href="${esc(a.link)}" target="_blank" rel="noopener">Abrir no ${esc(FONTE[a.fonte] || 'player')} ↗</a>` : '';
@@ -218,12 +249,12 @@ async function pegarDoLfm() {
   if (!exigirEntrada()) return;
   try {
     const t = await tocandoAgora(meuPerfil().lastfm);
-    if (!t || !t.album) { abrirForm({ msg: 'Seu Last.fm não mostrou nenhum álbum agora. Dá o play no Spotify e tente de novo, ou preencha à mão.' }); return }
+    if (!t || !t.album) { abrirForm({ msg: 'Seu ListenBrainz não mostrou nenhum álbum agora. Dá o play no Spotify e tente de novo, ou preencha à mão.' }); return }
     abrirForm({ album: t.album, artista: t.artista, capa: t.capa, fonte: 'spotify', msg: (t.agora ? 'Tocando agora no seu Spotify. ' : 'Última coisa que você ouviu. ') + 'Confira e comece a roda.' });
-  } catch { abrirForm({ msg: 'Não consegui falar com o Last.fm agora. Preencha à mão.' }) }
+  } catch { abrirForm({ msg: 'Não consegui falar com o ListenBrainz agora. Preencha à mão.' }) }
 }
 
-/* ================= QUEM ESTÁ OUVINDO (Last.fm) ================= */
+/* ================= QUEM ESTÁ OUVINDO (ListenBrainz) ================= */
 const agoraDe = {}; // uid -> {faixa,artista,album,capa,agora,quando}
 let girandoOuvindo = false;
 async function atualizarOuvindo() {
@@ -240,13 +271,13 @@ function renderOuvindo() {
   const el = $('#ouvLista'), vz = $('#ouvVazio');
   const ps = estado.perfis.filter(p => p.lastfm).map(p => ({ p, t: agoraDe[p._id] }));
   ps.sort((a, b) => (b.p._id === me) - (a.p._id === me) || ((b.t?.agora ? 1 : 0) - (a.t?.agora ? 1 : 0)) || ((b.t?.quando || 0) - (a.t?.quando || 0)));
-  vz.hidden = ps.length > 0; vz.textContent = 'Ninguém entrou ainda. Clique em "Entrar" e coloque seu Last.fm.';
+  vz.hidden = ps.length > 0; vz.textContent = 'Ninguém entrou ainda. Clique em "Entrar" e coloque seu ListenBrainz.';
   el.innerHTML = ps.map(({ p, t }) => {
     const nm = nome(p._id), toca = t?.agora;
-    const est = !t ? 'carregando…' : t.erro ? 'Last.fm fora do ar' : t.vazio ? 'nada ainda' : toca ? 'ouvindo' : haQuanto(t.quando);
+    const est = !t ? 'carregando…' : t.erro ? 'ListenBrainz fora do ar' : t.vazio ? 'nada ainda' : toca ? 'ouvindo' : haQuanto(t.quando);
     return `<div class="card${toca ? ' toca' : ''}${t && !toca ? ' velho' : ''}"><div class="quem"><span class="av">${inicial(nm)}</span><b>${esc(nm)}</b><span class="estado"><i></i>${esc(est)}</span></div>
     ${t?.faixa ? `<div class="fx">${t.capa ? `<img class="thumb" src="${esc(t.capa)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : '<span class="thumb sem"></span>'}<div><b>${esc(t.faixa)}</b><span>${esc(t.artista)}${t.album ? ' · ' + esc(t.album) : ''}</span></div></div>` : ''}
-    <a class="lfm" href="https://www.last.fm/user/${encodeURIComponent(p.lastfm)}" target="_blank" rel="noopener">last.fm/${esc(p.lastfm)} ↗</a></div>`;
+    <a class="lfm" href="https://listenbrainz.org/user/${encodeURIComponent(p.lastfm)}/" target="_blank" rel="noopener">listenbrainz/${esc(p.lastfm)} ↗</a></div>`;
   }).join('');
 }
 function sincVinil() {
@@ -256,16 +287,23 @@ function sincVinil() {
   else setTocando(false);
 }
 
-/* ================= CONTADOR (Last.fm) ================= */
+/* ================= CONTADOR (ListenBrainz) ================= */
 let modoCont = 'eu', periodo = '7day';
 const cacheTop = {}; // `${user}|${periodo}` -> {t, faixas:[{nome,artista,n,capa}], total}
 async function topDe(user, per) {
   const k = user + '|' + per, c = cacheTop[k];
   if (c && Date.now() - c.t < 10 * 60000) return c;
-  const j = await lf('user.gettoptracks', { user, period: per, limit: 200 });
-  const faixas = [].concat(j.toptracks?.track || []).map(t => ({ nome: t.name, artista: t.artist?.name || '', n: +t.playcount || 0, capa: imgLfm(t.image) }));
-  let total = faixas.reduce((s, f) => s + f.n, 0);
-  if (per === 'overall') { try { const i = await lf('user.getinfo', { user }); total = +i.user?.playcount || total } catch { } }
+  let faixas = [], total = 0;
+  if (per === '7day' || per === '1month') {
+    const l = await escutas(user, per === '7day' ? 7 : 30), m = {};
+    for (const e of l) { const it = m[e.id] || (m[e.id] = { nome: e.faixa, artista: e.artista, n: 0, capa: e.capa }); it.n++; if (!it.capa) it.capa = e.capa }
+    faixas = Object.values(m).sort((a, b) => b.n - a.n); total = l.length;
+  } else {
+    const r = await lb(`stats/user/${u(user)}/recordings?range=${per === '12month' ? 'year' : 'all_time'}&count=100`);
+    faixas = (r?.payload?.recordings || []).map(x => ({ nome: x.track_name, artista: x.artist_name, n: x.listen_count || 0, capa: capaCAA(x) }));
+    total = faixas.reduce((s, f) => s + f.n, 0);
+    if (per === 'overall') { try { total = (await lb(`user/${u(user)}/listen-count`))?.payload?.count || total } catch { } }
+  }
   return cacheTop[k] = { t: Date.now(), faixas, total };
 }
 let contVez = 0;
@@ -274,7 +312,7 @@ async function renderContador() {
   const lista = $('#topLista'), vz = $('#topVazio');
   const ps = estado.perfis.filter(p => p.lastfm);
   const eu = meuPerfil();
-  if (modoCont === 'eu' && !eu?.lastfm) { $('#tot').innerHTML = ''; lista.innerHTML = ''; vz.hidden = false; vz.innerHTML = 'Entre com seu Last.fm para ver suas reproduções. <button type="button" data-entrar style="margin-left:6px;min-height:34px;padding:2px 10px">Entrar</button>' }
+  if (modoCont === 'eu' && !eu?.lastfm) { $('#tot').innerHTML = ''; lista.innerHTML = ''; vz.hidden = false; vz.innerHTML = 'Entre com seu ListenBrainz para ver suas reproduções. <button type="button" data-entrar style="margin-left:6px;min-height:34px;padding:2px 10px">Entrar</button>' }
   const dados = {};
   await Promise.all(ps.map(async p => { try { dados[p._id] = await topDe(p.lastfm, periodo) } catch { } }));
   if (vez !== contVez) return;
@@ -288,7 +326,7 @@ async function renderContador() {
   itens.sort((x, y) => y.n - x.n); itens = itens.slice(0, 15);
   if (modoCont === 'turma' || eu?.lastfm) {
     $('#tot').innerHTML = `${num(total)}<small>${modoCont === 'eu' ? 'reproduções suas' : 'reproduções da turma'} · ${{ '7day': 'últimos 7 dias', '1month': 'últimos 30 dias', '12month': 'último ano', overall: 'desde sempre' }[periodo]}</small>`;
-    vz.hidden = itens.length > 0; vz.textContent = 'Nada registrado nesse período.';
+    vz.hidden = itens.length > 0; vz.textContent = periodo === '12month' || periodo === 'overall' ? 'O ListenBrainz ainda está calculando essas estatísticas. Tente mais tarde.' : 'Nada registrado nesse período.';
     lista.innerHTML = itens.map((x, i) => `<li class="com-capa"><span class="pos">${i + 1}</span>${x.capa ? `<img class="capinha" src="${esc(x.capa)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : '<span class="capinha"></span>'}<div><div class="t">${esc(x.nome)}</div><div class="s">${esc(x.artista)}</div></div><div class="n">${num(x.n)}×${modoCont === 'turma' && x.quem > 1 ? `<small> · ${x.quem} pessoas</small>` : ''}</div></li>`).join('');
   }
   const os = ps.map(p => ({ uid: p._id, total: dados[p._id]?.total || 0 })).sort((a, b) => b.total - a.total);
@@ -296,33 +334,28 @@ async function renderContador() {
 }
 
 /* ================= GESTÃO TRANSPARENTE ================= */
-const cacheArt = {};
 async function topArtistas(user) {
-  const c = cacheArt[user]; if (c && Date.now() - c.t < 10 * 60000) return c;
-  const [a, b] = await Promise.all([
-    lf('user.gettopartists', { user, period: '7day', limit: 8 }),
-    lf('user.gettopalbums', { user, period: '7day', limit: 100 }).catch(() => null)
-  ]);
-  const capas = {};
-  for (const al of [].concat(b?.topalbums?.album || [])) { const k = normal(al.artist?.name); const u = imgLfm(al.image); if (k && u && !capas[k]) capas[k] = u }
-  const bandas = [].concat(a?.topartists?.artist || []).slice(0, 8).map(x => ({ nome: x.name, n: +x.playcount || 0, url: httpsOk(x.url), capa: capas[normal(x.name)] || '' }));
-  let total = 0;
-  try { const r = await lf('user.getrecenttracks', { user, from: Math.floor((Date.now() - 7 * 864e5) / 1000), limit: 1 }); total = +r.recenttracks?.['@attr']?.total || 0 } catch { }
-  if (!total) total = bandas.reduce((s, x) => s + x.n, 0);
-  return cacheArt[user] = { t: Date.now(), bandas, total };
+  const l = await escutas(user, 7), m = {}, capas = {};
+  for (const e of l) {
+    const k = normal(e.artista); if (!k) continue;
+    const it = m[k] || (m[k] = { nome: e.artista, n: 0, capa: '', albuns: {} }); it.n++;
+    if (e.capa) { it.albuns[e.capa] = (it.albuns[e.capa] || 0) + 1 }
+  }
+  const bandas = Object.values(m).sort((a, b) => b.n - a.n).slice(0, 8).map(b => ({ nome: b.nome, n: b.n, url: 'https://listenbrainz.org/artist/?q=' + encodeURIComponent(b.nome), capa: Object.entries(b.albuns).sort((x, y) => y[1] - x[1])[0]?.[0] || '' }));
+  return { bandas, total: l.length };
 }
 let gestVez = 0;
 async function renderGestao() {
   const vez = ++gestVez, el = $('#gestaoLista');
   const ps = estado.perfis.filter(p => p.lastfm);
-  if (!ps.length) { el.innerHTML = '<p class="mute">Quando a turma entrar com o Last.fm, as bandas de cada um aparecem aqui.</p>'; return }
+  if (!ps.length) { el.innerHTML = '<p class="mute">Quando a turma entrar com o ListenBrainz, as bandas de cada um aparecem aqui.</p>'; return }
   const dados = await Promise.all(ps.map(async p => { try { return { p, d: await topArtistas(p.lastfm) } } catch { return { p, d: null } } }));
   if (vez !== gestVez) return;
   dados.sort((x, y) => (y.d?.total || 0) - (x.d?.total || 0));
   el.innerHTML = dados.map(({ p, d }) => {
     const nm = p._id === me ? (p.nome || 'Você') + ' (você)' : (p.nome || 'Alguém');
-    const grade = !d ? '<p class="nada">Não consegui ler o Last.fm dessa pessoa agora.</p>' : !d.bandas.length ? '<p class="nada">Nada ouvido nos últimos 7 dias.</p>' :
-      `<div class="grade">${d.bandas.map((b, i) => `<a class="banda" href="${esc(b.url || 'https://www.last.fm/user/' + encodeURIComponent(p.lastfm))}" target="_blank" rel="noopener"><div class="img" style="${b.capa ? '' : capaStyle({ album: b.nome })}"><span class="pos">${i + 1}</span>${b.capa ? `<img src="${esc(b.capa)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : `<span class="ini">${inicial(b.nome)}</span>`}</div><div class="txt"><div class="nm">${esc(b.nome)}</div><div class="pl"><b>${num(b.n)}</b> ${b.n == 1 ? 'play' : 'plays'}</div></div></a>`).join('')}</div>`;
+    const grade = !d ? '<p class="nada">Não consegui ler o ListenBrainz dessa pessoa agora.</p>' : !d.bandas.length ? '<p class="nada">Nada ouvido nos últimos 7 dias.</p>' :
+      `<div class="grade">${d.bandas.map((b, i) => `<a class="banda" href="${esc('https://listenbrainz.org/user/' + encodeURIComponent(p.lastfm) + '/stats/')}" target="_blank" rel="noopener"><div class="img" style="${b.capa ? '' : capaStyle({ album: b.nome })}"><span class="pos">${i + 1}</span>${b.capa ? `<img src="${esc(b.capa)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : `<span class="ini">${inicial(b.nome)}</span>`}</div><div class="txt"><div class="nm">${esc(b.nome)}</div><div class="pl"><b>${num(b.n)}</b> ${b.n == 1 ? 'play' : 'plays'}</div></div></a>`).join('')}</div>`;
     return `<div class="pessoa"><div class="cab"><span class="av">${inicial(p.nome)}</span><h3>${esc(nm)}</h3><span class="tt"><b>${num(d?.total || 0)}</b>plays em 7 dias</span></div>${grade}</div>`;
   }).join('');
 }
@@ -381,7 +414,7 @@ if (window.self !== window.top) {
 /* ================= INÍCIO ================= */
 (async () => {
   try { await conectar() } catch (e) { aviso('Não consegui conectar ao banco de dados. Confira o config.js e se o login anônimo está ligado no Firebase.'); return }
-  if (DEMO) aviso('Modo demonstração: os dados são de exemplo. Preencha o config.js com as chaves do Last.fm e do Firebase para valer de verdade.');
+  if (DEMO) aviso('Modo demonstração: os dados são de exemplo. Preencha a apiKey do Firebase no config.js para valer de verdade.');
   let perfisOk = false;
   store.ouvir('perfis', l => {
     estado.perfis = l; renderEu(); renderTudo(); renderChat();
@@ -425,22 +458,20 @@ function demoStore() {
     async del(p) { const [c, id] = p.split('/'); delete db[c][id]; avisar(c) }
   };
 }
-function demoLfm(method, p) {
-  const ag = {
-    gui_demo: { name: 'Twist of Fate', artist: { '#text': 'Downpresser' }, album: { '#text': "Don't Need a Reason" }, '@attr': { nowplaying: 'true' } },
-    pedro_demo: { name: 'Raining Blood', artist: { '#text': 'Slayer' }, album: { '#text': 'Reign in Blood' }, '@attr': { nowplaying: 'true' } },
-    luiz_demo: { name: 'A Praieira', artist: { '#text': 'Chico Science & Nação Zumbi' }, album: { '#text': 'Da Lama ao Caos' }, date: { uts: Math.floor(Date.now() / 1000) - 1500 } }
+function demoLb(caminho) {
+  const agora = Math.floor(Date.now() / 1000);
+  const user = decodeURIComponent((caminho.match(/user\/([^/]+)\//) || [])[1] || '');
+  const ouvem = {
+    gui_demo: [['Twist of Fate', 'Downpresser', "Don't Need a Reason", 14], ['Hold Your Own', 'Downpresser', "Don't Need a Reason", 9], ['A Praieira', 'Chico Science & Nação Zumbi', 'Da Lama ao Caos', 9], ['Crucificados pelo Sistema', 'Ratos de Porão', 'Crucificados pelo Sistema', 7], ['Raining Blood', 'Slayer', 'Reign in Blood', 6], ['Padrão Fifa', 'Black Pantera', 'Ascensão', 5], ['Overcome', 'Terror', 'Keepers of the Faith', 4], ['Clube da Esquina Nº 2', 'Milton Nascimento', 'Clube da Esquina', 3], ['Mystery', 'Turnstile', 'Glow On', 2]],
+    pedro_demo: [['Raining Blood', 'Slayer', 'Reign in Blood', 21], ['Angel of Death', 'Slayer', 'Reign in Blood', 12], ['Roots Bloody Roots', 'Sepultura', 'Roots', 15], ['Twist of Fate', 'Downpresser', "Don't Need a Reason", 6], ['Aids, Pop, Repressão', 'Ratos de Porão', 'Brasil', 5], ['Scum', 'Napalm Death', 'Scum', 4], ['Kings of Killing', 'Krisiun', 'AssassiNation', 3], ['Padrão Fifa', 'Black Pantera', 'Ascensão', 2]],
+    luiz_demo: [['A Praieira', 'Chico Science & Nação Zumbi', 'Da Lama ao Caos', 11], ['Maracatu de Tiro Certeiro', 'Chico Science & Nação Zumbi', 'Da Lama ao Caos', 8], ['Meu Maracatu Pesa uma Tonelada', 'Nação Zumbi', 'Rádio S.Amb.A', 6], ['Meu Esquema', 'Mundo Livre S/A', 'Samba Esquema Noise', 5], ['Bob', 'Otto', 'Samba pra Burro', 3], ['Toda Vez Que Eu Dou um Passo', 'Siba', 'Avante', 2]]
   };
-  const tops = {
-    gui_demo: [['Twist of Fate', 'Downpresser', 14], ['A Praieira', 'Chico Science & Nação Zumbi', 9], ['Raining Blood', 'Slayer', 6], ['Hold Your Own', 'Downpresser', 5]],
-    pedro_demo: [['Raining Blood', 'Slayer', 21], ['Angel of Death', 'Slayer', 12], ['Twist of Fate', 'Downpresser', 4]],
-    luiz_demo: [['A Praieira', 'Chico Science & Nação Zumbi', 11], ['Maracatu de Tiro Certeiro', 'Chico Science & Nação Zumbi', 8]]
-  };
+  const lista = (ouvem[user] || []).flatMap(([t, a, al, n], i) => Array.from({ length: n }, (_, k) => ({ listened_at: agora - (i * 3 + k) * 3600, track_metadata: { track_name: t, artist_name: a, release_name: al, mbid_mapping: {} } }))).sort((x, y) => y.listened_at - x.listened_at);
   return new Promise(ok => setTimeout(() => {
-    if (method === 'user.getinfo') ok({ user: { name: p.user, playcount: 4321 } });
-    else if (method === 'user.getrecenttracks') ok({ recenttracks: { track: [ag[p.user] || ag.gui_demo], '@attr': { total: String({ gui_demo: 212, pedro_demo: 305, luiz_demo: 96 }[p.user] || 50) } } });
-    else if (method === 'user.gettopartists') ok({ topartists: { artist: ({ gui_demo: [['Downpresser', 42], ['Chico Science & Nação Zumbi', 31], ['Slayer', 18], ['Ratos de Porão', 15], ['Black Pantera', 12], ['Terror', 9], ['Milton Nascimento', 7], ['Turnstile', 5]], pedro_demo: [['Slayer', 61], ['Sepultura', 33], ['Downpresser', 20], ['Ratos de Porão', 14], ['Napalm Death', 11], ['Krisiun', 8], ['Black Pantera', 6], ['Discharge', 3]], luiz_demo: [['Chico Science & Nação Zumbi', 27], ['Nação Zumbi', 19], ['Mundo Livre S/A', 12], ['Otto', 8], ['Siba', 6], ['Lenine', 4], ['Cordel do Fogo Encantado', 3], ['Mestre Ambrósio', 2]] }[p.user] || []).map(([name, n]) => ({ name, playcount: String(n) })) } });
-    else if (method === 'user.gettoptracks') ok({ toptracks: { track: (tops[p.user] || []).map(([name, a, n]) => ({ name, artist: { name: a }, playcount: String(n * ({ '7day': 1, '1month': 4, '12month': 30, overall: 90 }[p.period] || 1)) })) } });
-    else ok({});
-  }, 120));
+    if (/playing-now/.test(caminho)) ok({ payload: { listens: user === 'luiz_demo' ? [] : lista.slice(0, 1), playing_now: true } });
+    else if (/listen-count/.test(caminho)) ok({ payload: { count: { gui_demo: 4210, pedro_demo: 9874, luiz_demo: 1530 }[user] || 100 } });
+    else if (/listens/.test(caminho)) { const max = +(caminho.match(/max_ts=(\d+)/) || [])[1] || agora + 60; ok({ payload: { listens: lista.filter(l => l.listened_at < max).map((l, i) => user === 'luiz_demo' && i === 0 ? { ...l, listened_at: agora - 1500 } : l) } }) }
+    else if (/stats\/user\/[^/]+\/recordings/.test(caminho)) { const m = {}; lista.forEach(l => { const k = l.track_metadata.track_name; (m[k] = m[k] || { track_name: k, artist_name: l.track_metadata.artist_name, listen_count: 0 }).listen_count += 20 }); ok({ payload: { recordings: Object.values(m).sort((a, b) => b.listen_count - a.listen_count) } }) }
+    else ok(null);
+  }, 100));
 }

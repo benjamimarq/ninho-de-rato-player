@@ -1,17 +1,17 @@
 <!-- Ninho de Rato Player dentro do blog.
      Cole isto numa página do Blogger no modo HTML.
-     Troque SEUUSUARIO pelo seu usuário do GitHub nas duas linhas marcadas. -->
+     Pronto para colar. -->
 <iframe id="ninho-player"
-  src="https://SEUUSUARIO.github.io/ninho-de-rato-player/"
+  src="https://benjamimarq.github.io/ninho-de-rato-player/"
   title="Ninho de Rato Player"
   style="width:100%;height:2400px;border:0;display:block"
   loading="lazy"></iframe>
 <p style="text-align:center;font-size:13px">
-  <a href="https://SEUUSUARIO.github.io/ninho-de-rato-player/" target="_blank">Abrir o player em tela cheia ↗</a>
+  <a href="https://benjamimarq.github.io/ninho-de-rato-player/" target="_blank">Abrir o player em tela cheia ↗</a>
 </p>
 <script>
   window.addEventListener('message', function (e) {
-    if (e.origin !== 'https://SEUUSUARIO.github.io') return;
+    if (e.origin !== 'https://benjamimarq.github.io') return;
     if (e.data && e.data.ninho === 'altura') {
       document.getElementById('ninho-player').style.height = (e.data.h + 20) + 'px';
     }

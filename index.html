@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Ninho de Rato Player</title>
-<meta name="description" content="Roda de escuta da Ninho de Rato Records: dê nota de 0 a 10 aos discos com a turma, veja quem está ouvindo o quê e quantas vezes.">
+<meta name="description" content="Roda de escuta da Ninho de Rato Records: dê nota de 0 a 10 aos discos com a turma, veja quem está ouvindo o quê e quantas vezes, pelo ListenBrainz.">
 <link rel="icon" href="logo.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Cuprum:wght@500;700&family=UnifrakturMaguntia&display=swap" rel="stylesheet">
@@ -20,7 +20,7 @@
   <nav class="nav">
     <a href="#palco">Roda</a><a href="#ouvindo">Ouvindo</a><a href="#contador">Contador</a><a href="#conversa">Conversa</a><a href="#gestao">Gestão transparente</a><a href="#hist">Ranking</a>
     <span class="sp"></span>
-    <button id="bLfm" type="button">Pegar do meu Last.fm</button>
+    <button id="bLfm" type="button">Pegar do meu Spotify</button>
     <button id="bNovo" type="button" class="inv">Novo álbum</button>
     <button id="bEu" type="button" hidden></button>
   </nav>
@@ -58,7 +58,7 @@
 </section>
 
 <section id="ouvindo" class="bloco">
-  <div class="htop"><h2>Quem está ouvindo</h2><span class="mute">direto do Last.fm de cada um</span></div>
+  <div class="htop"><h2>Quem está ouvindo</h2><span class="mute">direto do ListenBrainz de cada um</span></div>
   <div class="ouv" id="ouvLista"></div>
   <p class="mute" id="ouvVazio" hidden></p>
 </section>
@@ -72,7 +72,7 @@
     <div><div class="tot" id="tot"></div><ol class="top" id="topLista"></ol><p class="mute" id="topVazio" hidden></p></div>
     <div class="painel"><h2>Quem mais ouviu</h2><ol class="ouvintes" id="ouvintes"></ol></div>
   </div>
-  <p class="mute pe">Os números vêm do Last.fm, que registra tudo o que cada um ouve no Spotify, com ou sem o site aberto.</p>
+  <p class="mute pe">Os números vêm do ListenBrainz, que registra o que cada um ouve no Spotify, com ou sem o site aberto. As contagens de 1 ano e de sempre são recalculadas por ele uma vez por dia.</p>
 </section>
 
 <section id="conversa" class="bloco">
@@ -116,8 +116,8 @@
     <h3>Entrar na roda</h3>
     <p class="msg" id="emsg"></p>
     <label>Como a turma te chama<input id="eNome" required maxlength="30" autocomplete="nickname" placeholder="Ex.: Gui"></label>
-    <label>Seu usuário do Last.fm<input id="eLfm" required maxlength="40" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Ex.: guilherme_ndr"></label>
-    <p class="dica">Não tem Last.fm? <a href="https://www.last.fm/join" target="_blank" rel="noopener">Crie uma conta grátis</a> e depois, em <a href="https://www.last.fm/settings/applications" target="_blank" rel="noopener">Configurações › Aplicativos</a>, clique em <b>Conectar</b> no Spotify. Pronto: tudo o que você ouvir no Spotify aparece aqui.</p>
+    <label>Seu usuário do ListenBrainz<input id="eLfm" required maxlength="40" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Ex.: guilherme_ndr"></label>
+    <p class="dica">Não tem ListenBrainz? É grátis: <a href="https://musicbrainz.org/register" target="_blank" rel="noopener">crie uma conta no MusicBrainz</a>, entre em <a href="https://listenbrainz.org/" target="_blank" rel="noopener">listenbrainz.org</a> com ela e, em <a href="https://listenbrainz.org/settings/music-services/details/" target="_blank" rel="noopener">Configurações › Serviços de música</a>, conecte o Spotify. Pronto: o que você ouvir no Spotify aparece aqui.</p>
     <div class="dacoes"><button type="button" class="bt" id="eCancel">Depois</button><button type="submit" class="bt pri">Entrar</button></div>
   </form>
 </dialog>
