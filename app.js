@@ -1,7 +1,8 @@
 // Ninho de Rato Player — site independente
 // Dados compartilhados: Firebase (Firestore + login anônimo). Escuta: Last.fm.
 const CFG = window.NINHO_CONFIG || {};
-const DEMO = !CFG.lastfmKey || !CFG.firebase || !CFG.firebase.apiKey || !CFG.firebase.projectId;
+const vazio = v => !v || /^COLE_AQUI/.test(v);
+const DEMO = vazio(CFG.lastfmKey) || !CFG.firebase || vazio(CFG.firebase.apiKey) || !CFG.firebase.projectId;
 const FB = 'https://www.gstatic.com/firebasejs/10.12.2/';
 
 const $ = s => document.querySelector(s);
