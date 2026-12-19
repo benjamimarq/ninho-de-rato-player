@@ -79,9 +79,13 @@ async function tocandoAgora(user) {
 }
 // Escutas dos últimos N dias (até 3.000), guardadas por 5 minutos.
 const cacheEsc = {};
-async function escutas(user, dias) {
+const buscandoEsc = {};
+function escutas(user, dias) {
   const k = user + '|' + dias, c = cacheEsc[k];
-  if (c && Date.now() - c.t < 5 * 60000) return c.l;
+  if (c && Date.now() - c.t < 5 * 60000) return Promise.resolve(c.l);
+  return buscandoEsc[k] || (buscandoEsc[k] = buscarEscutas(user, dias, k).finally(() => delete buscandoEsc[k]));
+}
+async function buscarEscutas(user, dias, k) {
   const min = Math.floor((Date.now() - dias * 864e5) / 1000);
   let max = Math.floor(Date.now() / 1000) + 60, todas = [];
   for (let pag = 0; pag < 3; pag++) {
