@@ -33,13 +33,29 @@ function capaHTML(a, extra = '', id = '') {
 // Leitura pública, sem chave. Capas: Cover Art Archive.
 const LB = 'https://api.listenbrainz.org/1/';
 const capaCAA = m => m?.caa_release_mbid && m?.caa_id ? `https://coverartarchive.org/release/${m.caa_release_mbid}/${m.caa_id}-250.jpg` : '';
-async function lb(caminho) {
+// O ListenBrainz aceita ~30 consultas a cada 10 s por conexão: as consultas
+// passam por uma fila, uma por vez, e esperam quando o limite está perto.
+const dorme = ms => new Promise(r => setTimeout(r, ms));
+let lbFila = Promise.resolve(), lbLivreEm = 0;
+async function lbBuscar(caminho) {
+  for (let tentativa = 0; tentativa < 3; tentativa++) {
+    const falta = lbLivreEm - Date.now(); if (falta > 0) await dorme(falta);
+    const r = await fetch(LB + caminho);
+    const resta = parseInt(r.headers.get('x-ratelimit-remaining'), 10), reset = parseInt(r.headers.get('x-ratelimit-reset-in'), 10);
+    if (r.status === 429 || (!isNaN(resta) && resta <= 4)) lbLivreEm = Date.now() + ((isNaN(reset) ? 5 : reset) + 0.5) * 1000;
+    if (r.status === 429) continue;
+    if (r.status === 204) return null;
+    if (r.status === 404) throw Object.assign(new Error('não encontrado'), { code: 404 });
+    if (!r.ok) throw Object.assign(new Error('ListenBrainz ' + r.status), { code: r.status });
+    return r.json();
+  }
+  throw Object.assign(new Error('ListenBrainz ocupado'), { code: 429 });
+}
+function lb(caminho) {
   if (DEMO) return demoLb(caminho);
-  const r = await fetch(LB + caminho);
-  if (r.status === 204) return null;
-  if (r.status === 404) throw Object.assign(new Error('não encontrado'), { code: 404 });
-  if (!r.ok) throw Object.assign(new Error('ListenBrainz ' + r.status), { code: r.status });
-  return r.json();
+  const vez = lbFila.then(() => lbBuscar(caminho));
+  lbFila = vez.catch(() => { });
+  return vez;
 }
 const u = s => encodeURIComponent(s);
 function lerEscuta(l) {
@@ -47,15 +63,19 @@ function lerEscuta(l) {
   const spId = x => /^[A-Za-z0-9]{22}$/.test(x || '') ? x : '';
   return { spotify: spId(ai.spotify_id && String(ai.spotify_id).split(/[/:]/).pop()), spotifyAlbum: spId(ai.spotify_album_id && String(ai.spotify_album_id).split(/[/:]/).pop()), faixa: t.track_name || '', artista: t.artist_name || '', album: t.release_name || '', capa: capaCAA(m), quando: l?.listened_at ? l.listened_at * 1000 : Date.now(), id: m.recording_mbid || normal(t.track_name) + '|' + normal(t.artist_name) };
 }
+const ultimaDe = {};
 async function tocandoAgora(user) {
-  const pn = await lb(`user/${u(user)}/playing-now`).catch(() => null);
+  const pn = await lb(`user/${u(user)}/playing-now`);
   const p = pn?.payload?.listens?.[0];
   if (p) return { ...lerEscuta(p), agora: true };
+  const c = ultimaDe[user];
+  if (c && Date.now() - c.t < 60000) return c.v;
   const r = await lb(`user/${u(user)}/listens?count=1`);
   const l = r?.payload?.listens?.[0];
-  if (!l) return null;
-  const t = lerEscuta(l);
-  return { ...t, agora: Date.now() - t.quando < 8 * 60000 };
+  if (!l) { ultimaDe[user] = { t: Date.now(), v: null }; return null }
+  const t = lerEscuta(l), v = { ...t, agora: false };
+  ultimaDe[user] = { t: Date.now(), v };
+  return v;
 }
 // Escutas dos últimos N dias (até 3.000), guardadas por 5 minutos.
 const cacheEsc = {};
@@ -274,8 +294,8 @@ async function atualizarOuvindo() {
   if (girandoOuvindo || document.hidden) return; girandoOuvindo = true;
   const ps = estado.perfis.filter(p => p.lastfm);
   for (const p of ps) {
-    try { agoraDe[p._id] = await tocandoAgora(p.lastfm) || { vazio: true } } catch { agoraDe[p._id] = agoraDe[p._id] || { erro: true } }
-    await new Promise(r => setTimeout(r, 250));
+    if (p._id === me) continue; // a sua é atualizada à parte
+    try { agoraDe[p._id] = await tocandoAgora(p.lastfm) || { vazio: true } } catch { if (!agoraDe[p._id] || agoraDe[p._id].erro) agoraDe[p._id] = { erro: true } }
   }
   girandoOuvindo = false;
   renderOuvindo(); sincVinil(); renderMeuAgora();
@@ -283,13 +303,13 @@ async function atualizarOuvindo() {
 let girandoEu = false;
 async function atualizarEu() {
   const p = meuPerfil(); if (!p?.lastfm || document.hidden || girandoEu) return; girandoEu = true;
-  try { agoraDe[me] = await tocandoAgora(p.lastfm) || { vazio: true } } catch { }
+  try { agoraDe[me] = await tocandoAgora(p.lastfm) || { vazio: true } } catch { if (!agoraDe[me]) agoraDe[me] = { erro: true } }
   girandoEu = false; renderOuvindo(); sincVinil(); renderMeuAgora();
 }
 const cartoes = {}; // uid -> chave do conteúdo
 function cartaoHTML(p, t) {
   const nm = nome(p._id), toca = t?.agora;
-  const est = !t ? 'carregando…' : t.erro ? 'ListenBrainz fora do ar' : t.vazio ? 'nada ainda' : toca ? 'ouvindo agora' : haQuanto(t.quando);
+  const est = !t ? 'carregando…' : t.erro ? 'sem resposta, tentando de novo' : t.vazio ? 'nada ainda' : toca ? 'ouvindo agora' : haQuanto(t.quando);
   const corpo = !t?.faixa ? '' : t.spotify
     ? `<iframe class="spf" src="https://open.spotify.com/embed/track/${t.spotify}?utm_source=generator&theme=0" height="80" loading="lazy" allow="autoplay; clipboard-write; encrypted-media; fullscreen; picture-in-picture" title="${esc(t.faixa)} no Spotify"></iframe>`
     : `<div class="fx">${t.capa ? `<img class="thumb" src="${esc(t.capa)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : '<span class="thumb sem"></span>'}<div><b>${esc(t.faixa)}</b><span>${esc(t.artista)}${t.album ? ' · ' + esc(t.album) : ''}</span></div></div>`;
@@ -452,15 +472,15 @@ if (window.self !== window.top) {
   let perfisOk = false;
   store.ouvir('perfis', l => {
     estado.perfis = l; renderEu(); renderTudo(); renderChat();
-    if (!perfisOk) { perfisOk = true; if (!meuPerfil()?.lastfm) abrirEntrar(); atualizarOuvindo(); renderContador(); renderGestao() }
+    if (!perfisOk) { perfisOk = true; if (!meuPerfil()?.lastfm) abrirEntrar(); atualizarEu(); atualizarOuvindo(); setTimeout(() => { renderContador(); renderGestao() }, 1500) }
     else { renderOuvindo(); const n = l.filter(p => p.lastfm).length; if (n !== renderGestao.n) renderGestao() }
     renderGestao.n = l.filter(p => p.lastfm).length;
   });
   store.ouvir('rodas', l => { estado.rodas = l; renderTudo() });
   store.ouvir('notas', l => { estado.notas = l; if (!salvando) renderVoto(); renderRoda(); renderHist() });
   store.ouvir('mensagens', l => { estado.mensagens = l; renderChat() });
-  setInterval(atualizarOuvindo, 20000);
-  setInterval(atualizarEu, 8000);
+  setInterval(atualizarOuvindo, 30000);
+  setInterval(atualizarEu, 10000);
   setInterval(() => { renderContador(); renderGestao() }, 10 * 60000);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) { atualizarEu(); atualizarOuvindo() } });
 })();
