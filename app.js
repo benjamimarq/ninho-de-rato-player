@@ -43,8 +43,9 @@ async function lb(caminho) {
 }
 const u = s => encodeURIComponent(s);
 function lerEscuta(l) {
-  const t = l?.track_metadata || {}, m = t.mbid_mapping || {};
-  return { faixa: t.track_name || '', artista: t.artist_name || '', album: t.release_name || '', capa: capaCAA(m), quando: l?.listened_at ? l.listened_at * 1000 : Date.now(), id: m.recording_mbid || normal(t.track_name) + '|' + normal(t.artist_name) };
+  const t = l?.track_metadata || {}, m = t.mbid_mapping || {}, ai = t.additional_info || {};
+  const spId = x => /^[A-Za-z0-9]{22}$/.test(x || '') ? x : '';
+  return { spotify: spId(ai.spotify_id && String(ai.spotify_id).split(/[/:]/).pop()), spotifyAlbum: spId(ai.spotify_album_id && String(ai.spotify_album_id).split(/[/:]/).pop()), faixa: t.track_name || '', artista: t.artist_name || '', album: t.release_name || '', capa: capaCAA(m), quando: l?.listened_at ? l.listened_at * 1000 : Date.now(), id: m.recording_mbid || normal(t.track_name) + '|' + normal(t.artist_name) };
 }
 async function tocandoAgora(user) {
   const pn = await lb(`user/${u(user)}/playing-now`).catch(() => null);
@@ -135,7 +136,7 @@ $('#formEntrar').addEventListener('submit', async e => {
   }
 });
 $('#eCancel').addEventListener('click', () => $('#dlgEntrar').close());
-function exigirEntrada() { if (meuPerfil()?.lastfm) return true; abrirEntrar('Entre com seu nome e seu ListenBrainz para participar.'); return false }
+function exigirEntrada() { if (meuPerfil()?.lastfm) return true; abrirEntrar('Entre no Ninho com seu nome e seu ListenBrainz para participar.'); return false }
 
 /* ================= RODA ================= */
 let ordem = 'nota', minhaNota = null, salvando = 0, palcoKey = null, tocando = false, faixaTxt = '';
@@ -151,22 +152,33 @@ function setTocando(v, txt) {
 
 function renderPalco() {
   const a = atual(), box = $('#palcoIn');
-  const key = a ? [a.id, a.album, a.artista, a.ano, a.link, a.fonte, a.capa].join('|') : 'vazio';
+  const key = a ? [a.id, a.album, a.artista, a.ano, a.link, a.fonte, a.capa, a.spotifyAlbum].join('|') : 'vazio';
   if (key === palcoKey) return; palcoKey = key;
   if (!a) {
     box.innerHTML = `<div class="capa-box">${vinilHTML()}<div class="capa" style="background:radial-gradient(#444 28%,transparent 31%) 0 0/9px 9px,#111;color:#fff"><b>Lado A</b><span>esperando o próximo disco</span></div></div>
     <div class="info vazio"><h1>Nada girando na roda agora</h1><p>Coloque o álbum que vocês vão ouvir. Cada um dá a sua nota de 0 a 10 e a média aparece aqui, ao vivo.</p>
+    <div id="meuAgora"></div>
     <div class="acoes"><button type="button" data-novo>Colocar um álbum</button><button type="button" data-lfm style="background:#fff;color:#111">Pegar do meu Spotify</button></div></div>`;
-    $('#votar').hidden = true; return;
+    $('#votar').hidden = true; meuAgoraKey = null; renderMeuAgora(); return;
   }
   const link = httpsOk(a.link) ? `<a href="${esc(a.link)}" target="_blank" rel="noopener">Abrir no ${esc(FONTE[a.fonte] || 'player')} ↗</a>` : '';
   box.innerHTML = `<div class="capa-box">${vinilHTML()}${capaHTML(a, '', 'capaAtual')}</div>
   <div class="info"><div class="eb"><span class="chip">Na roda</span><span>${esc(FONTE[a.fonte] || '')}</span>${a.ano ? `<span>· ${esc(a.ano)}</span>` : ''}<span>· posto por ${esc(nome(a.por))}</span></div>
-  <h1>${esc(a.album)}</h1><div class="art">${esc(a.artista)}</div><div class="faixa" id="faixa" hidden></div><p>${link}</p></div>`;
+  <h1>${esc(a.album)}</h1><div class="art">${esc(a.artista)}</div><div class="faixa" id="faixa" hidden></div><p>${link}</p>${/^[A-Za-z0-9]{22}$/.test(a.spotifyAlbum || '') ? `<iframe class="spa" src="https://open.spotify.com/embed/album/${a.spotifyAlbum}?utm_source=generator&theme=0" height="152" loading="lazy" allow="autoplay; clipboard-write; encrypted-media; fullscreen; picture-in-picture" title="${esc(a.album)} no Spotify"></iframe>` : ''}</div>`;
   $('#votar').hidden = false;
   setTocando(tocando, faixaTxt);
 }
 
+let meuAgoraKey = null;
+function renderMeuAgora() {
+  const el = $('#meuAgora'); if (!el) return;
+  const t = agoraDe[me];
+  const key = t?.agora ? (t.spotify || t.faixa) : '';
+  if (key === meuAgoraKey) return; meuAgoraKey = key;
+  if (!t?.agora) { el.innerHTML = ''; setTocando(false); return }
+  el.innerHTML = `<div class="meu-agora"><span class="chip">Seu Spotify agora</span>${t.spotify ? `<iframe class="spf" src="https://open.spotify.com/embed/track/${t.spotify}?utm_source=generator&theme=0" height="80" loading="lazy" allow="autoplay; clipboard-write; encrypted-media; fullscreen; picture-in-picture" title="${esc(t.faixa)} no Spotify"></iframe>` : `<p><b>${esc(t.faixa)}</b> · ${esc(t.artista)}</p>`}${t.album ? `<button type="button" data-lfm>Colocar “${esc(t.album)}” na roda</button>` : ''}</div>`;
+  setTocando(true, '');
+}
 function renderVoto() {
   const a = atual(); if (!a) return;
   const mine = estado.notas.find(n => n.roda === a.id && n.uid === me);
@@ -212,7 +224,7 @@ async function salvarNota(v) {
 async function novoAlbum(d) {
   const id = 'r' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
   const capa = d.capa || await capaDoAlbum(d.artista, d.album);
-  const doc = { id, album: d.album.slice(0, 120), artista: d.artista.slice(0, 120), ano: (d.ano || '').slice(0, 4), fonte: d.fonte, link: httpsOk(d.link), capa: httpsOk(capa), status: 'aberta', em: Date.now(), por: me };
+  const doc = { id, album: d.album.slice(0, 120), artista: d.artista.slice(0, 120), ano: (d.ano || '').slice(0, 4), fonte: d.fonte, link: httpsOk(d.link), capa: httpsOk(capa), spotifyAlbum: /^[A-Za-z0-9]{22}$/.test(d.spotifyAlbum || '') ? d.spotifyAlbum : '', status: 'aberta', em: Date.now(), por: me };
   const ant = atual();
   if (ant) await store.update('rodas/' + ant.id, { status: 'fechada', fechadaEm: Date.now() });
   await store.set('rodas/' + id, doc);
@@ -227,9 +239,10 @@ async function fechar() {
 }
 
 /* ---------- formulário de álbum ---------- */
-let capaPendente = '';
+let capaPendente = '', spotifyPendente = '';
 function abrirForm(p = {}) {
-  $('#form').reset(); $('#fmsg').textContent = p.msg || ''; capaPendente = p.capa || '';
+  $('#form').reset(); $('#fmsg').textContent = p.msg || ''; capaPendente = p.capa || ''; spotifyPendente = p.spotifyAlbum || '';
+  if (p.spotifyAlbum) $('#fLink').value = 'https://open.spotify.com/album/' + p.spotifyAlbum;
   if (p.fonte) $('#fFonte').value = p.fonte;
   if (p.album) $('#fAlbum').value = p.album;
   if (p.artista) $('#fArtista').value = p.artista;
@@ -237,7 +250,7 @@ function abrirForm(p = {}) {
 }
 $('#form').addEventListener('submit', async e => {
   e.preventDefault();
-  const d = { album: $('#fAlbum').value.trim(), artista: $('#fArtista').value.trim(), ano: $('#fAno').value.trim(), fonte: $('#fFonte').value, link: $('#fLink').value.trim(), capa: capaPendente };
+  const d = { album: $('#fAlbum').value.trim(), artista: $('#fArtista').value.trim(), ano: $('#fAno').value.trim(), fonte: $('#fFonte').value, link: $('#fLink').value.trim(), capa: capaPendente, spotifyAlbum: spotifyPendente || (($('#fLink').value.match(/open\.spotify\.com\/album\/([A-Za-z0-9]{22})/) || [])[1] || '') };
   if (!d.album || !d.artista) return;
   $('#fmsg').textContent = 'Buscando a capa e começando a roda…';
   try { await novoAlbum(d); $('#dlg').close() } catch { $('#fmsg').textContent = 'Não consegui salvar. Tente de novo.' }
@@ -250,7 +263,7 @@ async function pegarDoLfm() {
   try {
     const t = await tocandoAgora(meuPerfil().lastfm);
     if (!t || !t.album) { abrirForm({ msg: 'Seu ListenBrainz não mostrou nenhum álbum agora. Dá o play no Spotify e tente de novo, ou preencha à mão.' }); return }
-    abrirForm({ album: t.album, artista: t.artista, capa: t.capa, fonte: 'spotify', msg: (t.agora ? 'Tocando agora no seu Spotify. ' : 'Última coisa que você ouviu. ') + 'Confira e comece a roda.' });
+    abrirForm({ album: t.album, artista: t.artista, capa: t.capa, spotifyAlbum: t.spotifyAlbum, fonte: 'spotify', msg: (t.agora ? 'Tocando agora no seu Spotify. ' : 'Última coisa que você ouviu. ') + 'Confira e comece a roda.' });
   } catch { abrirForm({ msg: 'Não consegui falar com o ListenBrainz agora. Preencha à mão.' }) }
 }
 
@@ -265,23 +278,44 @@ async function atualizarOuvindo() {
     await new Promise(r => setTimeout(r, 250));
   }
   girandoOuvindo = false;
-  renderOuvindo(); sincVinil();
+  renderOuvindo(); sincVinil(); renderMeuAgora();
+}
+let girandoEu = false;
+async function atualizarEu() {
+  const p = meuPerfil(); if (!p?.lastfm || document.hidden || girandoEu) return; girandoEu = true;
+  try { agoraDe[me] = await tocandoAgora(p.lastfm) || { vazio: true } } catch { }
+  girandoEu = false; renderOuvindo(); sincVinil(); renderMeuAgora();
+}
+const cartoes = {}; // uid -> chave do conteúdo
+function cartaoHTML(p, t) {
+  const nm = nome(p._id), toca = t?.agora;
+  const est = !t ? 'carregando…' : t.erro ? 'ListenBrainz fora do ar' : t.vazio ? 'nada ainda' : toca ? 'ouvindo agora' : haQuanto(t.quando);
+  const corpo = !t?.faixa ? '' : t.spotify
+    ? `<iframe class="spf" src="https://open.spotify.com/embed/track/${t.spotify}?utm_source=generator&theme=0" height="80" loading="lazy" allow="autoplay; clipboard-write; encrypted-media; fullscreen; picture-in-picture" title="${esc(t.faixa)} no Spotify"></iframe>`
+    : `<div class="fx">${t.capa ? `<img class="thumb" src="${esc(t.capa)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : '<span class="thumb sem"></span>'}<div><b>${esc(t.faixa)}</b><span>${esc(t.artista)}${t.album ? ' · ' + esc(t.album) : ''}</span></div></div>`;
+  return { classe: `card${toca ? ' toca' : ''}${t && !toca ? ' velho' : ''}`, est, chaveCorpo: (t?.spotify || '') + '|' + (t?.faixa || ''),
+    html: `<div class="quem"><span class="av">${inicial(nm)}</span><b>${esc(nm)}</b><span class="estado"><i></i><span class="est">${esc(est)}</span></span></div><div class="corpo">${corpo}</div><a class="lfm" href="https://listenbrainz.org/user/${encodeURIComponent(p.lastfm)}/" target="_blank" rel="noopener">listenbrainz/${esc(p.lastfm)} ↗</a>` };
 }
 function renderOuvindo() {
   const el = $('#ouvLista'), vz = $('#ouvVazio');
   const ps = estado.perfis.filter(p => p.lastfm).map(p => ({ p, t: agoraDe[p._id] }));
   ps.sort((a, b) => (b.p._id === me) - (a.p._id === me) || ((b.t?.agora ? 1 : 0) - (a.t?.agora ? 1 : 0)) || ((b.t?.quando || 0) - (a.t?.quando || 0)));
-  vz.hidden = ps.length > 0; vz.textContent = 'Ninguém entrou ainda. Clique em "Entrar" e coloque seu ListenBrainz.';
-  el.innerHTML = ps.map(({ p, t }) => {
-    const nm = nome(p._id), toca = t?.agora;
-    const est = !t ? 'carregando…' : t.erro ? 'ListenBrainz fora do ar' : t.vazio ? 'nada ainda' : toca ? 'ouvindo' : haQuanto(t.quando);
-    return `<div class="card${toca ? ' toca' : ''}${t && !toca ? ' velho' : ''}"><div class="quem"><span class="av">${inicial(nm)}</span><b>${esc(nm)}</b><span class="estado"><i></i>${esc(est)}</span></div>
-    ${t?.faixa ? `<div class="fx">${t.capa ? `<img class="thumb" src="${esc(t.capa)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : '<span class="thumb sem"></span>'}<div><b>${esc(t.faixa)}</b><span>${esc(t.artista)}${t.album ? ' · ' + esc(t.album) : ''}</span></div></div>` : ''}
-    <a class="lfm" href="https://listenbrainz.org/user/${encodeURIComponent(p.lastfm)}/" target="_blank" rel="noopener">listenbrainz/${esc(p.lastfm)} ↗</a></div>`;
-  }).join('');
+  vz.hidden = ps.length > 0; vz.textContent = 'Ninguém entrou ainda. Clique em "Entrar no Ninho" e coloque seu ListenBrainz.';
+  const vistos = new Set();
+  ps.forEach(({ p, t }, idx) => {
+    vistos.add(p._id);
+    const c = cartaoHTML(p, t);
+    let card = el.querySelector(`[data-uid="${CSS.escape(p._id)}"]`);
+    if (!card) { card = document.createElement('div'); card.dataset.uid = p._id; card.innerHTML = c.html; cartoes[p._id] = c.chaveCorpo }
+    else if (cartoes[p._id] !== c.chaveCorpo) { card.innerHTML = c.html; cartoes[p._id] = c.chaveCorpo }
+    else { const e = card.querySelector('.est'); if (e) e.textContent = c.est }
+    card.className = c.classe;
+    if (el.children[idx] !== card) el.insertBefore(card, el.children[idx] || null);
+  });
+  [...el.children].forEach(c => { if (!vistos.has(c.dataset.uid)) c.remove() });
 }
 function sincVinil() {
-  const a = atual(); if (!a) { setTocando(false); return }
+  const a = atual(); if (!a) { setTocando(!!agoraDe[me]?.agora); return }
   const quem = Object.entries(agoraDe).filter(([, t]) => t?.agora && normal(t.album) === normal(a.album));
   if (quem.length) { const [uid, t] = quem.find(([u]) => u === a.por) || quem[0]; setTocando(true, `Faixa agora: ${t.faixa}${quem.length > 1 ? ` · ${quem.length} ouvindo junto` : ` · ${nome(uid)}`}`) }
   else setTocando(false);
@@ -312,7 +346,7 @@ async function renderContador() {
   const lista = $('#topLista'), vz = $('#topVazio');
   const ps = estado.perfis.filter(p => p.lastfm);
   const eu = meuPerfil();
-  if (modoCont === 'eu' && !eu?.lastfm) { $('#tot').innerHTML = ''; lista.innerHTML = ''; vz.hidden = false; vz.innerHTML = 'Entre com seu ListenBrainz para ver suas reproduções. <button type="button" data-entrar style="margin-left:6px;min-height:34px;padding:2px 10px">Entrar</button>' }
+  if (modoCont === 'eu' && !eu?.lastfm) { $('#tot').innerHTML = ''; lista.innerHTML = ''; vz.hidden = false; vz.innerHTML = 'Entre com seu ListenBrainz para ver suas reproduções. <button type="button" data-entrar style="margin-left:6px;min-height:34px;padding:2px 10px">Entrar no Ninho</button>' }
   const dados = {};
   await Promise.all(ps.map(async p => { try { dados[p._id] = await topDe(p.lastfm, periodo) } catch { } }));
   if (vez !== contVez) return;
@@ -400,7 +434,7 @@ sl.addEventListener('change', () => salvarNota(+sl.value));
 function renderTudo() { renderPalco(); renderVoto(); renderRoda(); renderHist(); sincVinil() }
 function renderEu() {
   const p = meuPerfil(), b = $('#bEu');
-  b.hidden = false; b.textContent = p?.nome ? p.nome : 'Entrar';
+  b.hidden = false; b.textContent = p?.nome ? p.nome : 'Entrar no Ninho';
   b.className = p?.nome ? '' : 'inv';
 }
 
@@ -425,9 +459,10 @@ if (window.self !== window.top) {
   store.ouvir('rodas', l => { estado.rodas = l; renderTudo() });
   store.ouvir('notas', l => { estado.notas = l; if (!salvando) renderVoto(); renderRoda(); renderHist() });
   store.ouvir('mensagens', l => { estado.mensagens = l; renderChat() });
-  setInterval(atualizarOuvindo, 30000);
+  setInterval(atualizarOuvindo, 20000);
+  setInterval(atualizarEu, 8000);
   setInterval(() => { renderContador(); renderGestao() }, 10 * 60000);
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) atualizarOuvindo() });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) { atualizarEu(); atualizarOuvindo() } });
 })();
 
 /* ================= MODO DEMONSTRAÇÃO ================= */

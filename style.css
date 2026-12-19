@@ -240,3 +240,10 @@ dialog input,dialog select{border:2px solid #111;background:#fff;border-radius:0
 .banda .pl{font-size:13px;color:var(--mute);margin-top:3px}
 .banda .pl b{color:var(--ink);font-size:15px}
 .pessoa .nada{color:var(--mute);font-size:14px}
+
+/* players do Spotify */
+iframe.spf{display:block;width:100%;border:0;border-radius:12px;background:#111}
+iframe.spa{display:block;width:100%;max-width:520px;border:0;border-radius:12px;margin-top:16px;background:#111}
+.meu-agora{margin-top:18px;display:grid;gap:10px;max-width:460px}
+.meu-agora .chip{justify-self:start}
+.card .corpo:empty{display:none}
